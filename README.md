@@ -22,6 +22,18 @@ This version is for a Windows PC where you personally control updates for an exi
 
 The app keeps the switch buttons disabled for unrecognized editions, other channels, conflicting update settings, and detected management such as Cloud Update, Active Directory domain membership or Windows MDM enrollment. Some organizations deploy settings that look exactly like a local choice. Use your organization's process if IT owns Office updates. Mac, Microsoft 365 Personal/Family, perpetual Office, and LTSC are outside this build's scope.
 
+## Why are the buttons disabled?
+
+**In use** marks the installed channel. If both channel buttons are disabled, read the message above **Check for updates** or open **Setup details**. During a pending switch, both channel buttons stay disabled until Office finishes.
+
+If the message says **This PC has Office Cloud Update settings**, the switcher also disables **Check for updates**. [Cloud Update](https://learn.microsoft.com/en-us/microsoft-365-apps/admin-center/cloud-update) takes priority over local channel choices, even on a personal PC signed in with a work account. Running the app as administrator won't change this. **Office default** in Setup details refers only to the local setting.
+
+To return just one PC to local control, ask your Microsoft 365 administrator to check its **Cloud Update Status** in **Inventory**. If you administer Microsoft 365 yourself, follow these steps.
+
+1. In the Microsoft Entra admin center, open **Entra ID > Devices > All devices** and check the PC's **Join type**. [Cloud Update device exclusions](https://learn.microsoft.com/en-us/microsoft-365-apps/admin-center/cloud-update-requirements#microsoft-entra-groups-requirements) require **Microsoft Entra joined** or **Microsoft Entra hybrid joined**. **Microsoft Entra registered** alone doesn't qualify. [Windows Home doesn't support Entra join](https://learn.microsoft.com/en-us/entra/identity/devices/device-join-out-of-box). If the PC doesn't qualify, stop here. Excluding a user can affect their other PCs.
+2. In the [Microsoft 365 Apps admin center](https://config.office.com/), open **Cloud Update > Settings > Exclude groups**. [Add an exclusion](https://learn.microsoft.com/en-us/microsoft-365-apps/admin-center/cloud-update-exclusions) for a group containing only that PC and save. Keep existing exclusions in place.
+3. Allow up to 24 hours for **Inventory** to show **Excluded**. Reopen the switcher and check its message. This version blocks changes while any values remain under `HKLM\SOFTWARE\Policies\Microsoft\Cloud\Office\16.0\Common\OfficeUpdate`. If the warning persists, verify the policy with your administrator before switching channels.
+
 ## Live test
 
 On December 12, 2026, one Windows laptop running 64-bit Microsoft 365 Apps for business completed a round trip. Excel's Account page showed Current Channel, version 2611, build 20625.20206, then Beta Channel, version 2701, build 20808.20006. Excel and Word ended on the original build. The first leg used a separate launch of Microsoft's updater after a scheduled-task attempt failed. The finished switcher launched the updater itself on the return leg. A second physical device still needs testing before making broader compatibility claims.
