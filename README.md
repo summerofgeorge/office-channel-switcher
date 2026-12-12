@@ -1,6 +1,8 @@
 # Office Channel Switcher
 
-**[Download the portable Windows ZIP](https://github.com/summerofgeorge/office-channel-switcher/releases/latest/download/Office-Channel-Switcher-win.zip)**. Extract the ZIP and open `Office Channel Switcher.exe`. The release includes the app and its source.
+**[Download Office Channel Switcher.exe](https://github.com/summerofgeorge/office-channel-switcher/raw/refs/heads/main/Office%20Channel%20Switcher.exe)** and double-click it on your Windows PC. The executable is also in the file list above.
+
+For the app, instructions, and source together, [download the portable ZIP](https://github.com/summerofgeorge/office-channel-switcher/releases/latest/download/Office-Channel-Switcher-win.zip).
 
 ![Office Channel Switcher showing an installed Beta build and the Switch to Current button](office-channel-switcher.png)
 
