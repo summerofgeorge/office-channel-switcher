@@ -15,6 +15,12 @@ namespace OfficeChannels
         internal const string CurrentId = "492350f6-3a01-4f97-b9c0-c7c6ddf67d60";
         internal const string BetaId = "5440fd1f-7ecb-4221-8110-145efaa6372f";
         internal static bool IsTarget(string value) { return value == Current || value == Beta; }
+        internal static string Normalize(string value)
+        {
+            if (Current.Equals(value, StringComparison.OrdinalIgnoreCase)) return Current;
+            if (Beta.Equals(value, StringComparison.OrdinalIgnoreCase)) return Beta;
+            return value;
+        }
         internal static string Label(string value)
         {
             if (value == Current) return "Current Channel";
@@ -49,20 +55,23 @@ namespace OfficeChannels
         internal string Products = "", Platform = "", Build = "", Audience = "", Feed = "", Branch = "";
         internal string Block = "";
         internal bool Changing;
+        internal CloudChannel Cloud;
         internal bool Pending {
-            get { return Changing || (Branch != "" && Branch != Audience) || (Feed != "" && Feed != Audience); }
+            get { return Changing || (Target != "" && Target != Audience) || (Feed != "" && Feed != Audience); }
         }
         internal bool CanSwitch(string target)
         {
-            return Channel.IsTarget(target) && Block == "" && !Pending && Audience != target;
+            return Channel.IsTarget(target) && Channel.IsTarget(Audience) && Block == "" &&
+                !Pending && Audience != target;
         }
         internal string Target {
-            get { return Branch != "" ? Branch : Feed; }
+            get { return Cloud != null ? Cloud.Branch : Branch != "" ? Branch : Feed; }
         }
         internal string Guidance {
             get {
                 if (Block != "") return Block;
                 if (Pending) return "Office is switching channels. Let the update finish, then reopen Excel. Use Check for updates to reopen the updater if needed.";
+                if (Cloud != null) return "Cloud Update is active. Only switch if you manage Office updates. The next sync may restore the assigned channel.";
                 return "Save your work before switching. To confirm the result in Excel, open File > Account and look under About Excel.";
             }
         }
@@ -75,13 +84,13 @@ namespace OfficeChannels
         internal const string Cloud = @"SOFTWARE\Policies\Microsoft\Cloud\Office\16.0\Common\OfficeUpdate";
         internal static readonly RegistryView Native = Environment.Is64BitOperatingSystem ? RegistryView.Registry64 : RegistryView.Registry32;
 
-        static string Value(RegistryKey key, string name)
+        internal static string Value(RegistryKey key, string name)
         {
             return key == null ? "" : Convert.ToString(key.GetValue(name, "")).Trim();
         }
-        static bool On(string value) { return value == "1" || value.Equals("true", StringComparison.OrdinalIgnoreCase); }
-        static bool Off(string value) { return value == "0" || value.Equals("false", StringComparison.OrdinalIgnoreCase); }
-        static bool HasAny(RegistryKey key, params string[] names) { return names.Any(n => Value(key, n) != ""); }
+        internal static bool On(string value) { return value == "1" || value.Equals("true", StringComparison.OrdinalIgnoreCase); }
+        internal static bool Off(string value) { return value == "0" || value.Equals("false", StringComparison.OrdinalIgnoreCase); }
+        internal static bool HasAny(RegistryKey key, params string[] names) { return names.Any(n => Value(key, n) != ""); }
 
         [DllImport("netapi32.dll", CharSet = CharSet.Unicode)]
         static extern int NetGetJoinInformation(string server, out IntPtr name, out int status);
@@ -135,9 +144,8 @@ namespace OfficeChannels
                     state.Audience = Channel.FromId(Value(config, "AudienceId"));
                     string feedUrl = Value(config, "UpdateChannel");
                     state.Feed = Channel.FromFeed(feedUrl);
-                    state.Branch = Value(policy, "updatebranch");
-                    if (state.Branch.Equals(Channel.Beta, StringComparison.OrdinalIgnoreCase)) state.Branch = Channel.Beta;
-                    if (state.Branch.Equals(Channel.Current, StringComparison.OrdinalIgnoreCase)) state.Branch = Channel.Current;
+                    state.Branch = Channel.Normalize(Value(policy, "updatebranch"));
+                    state.Cloud = CloudChannel.Read(cloud);
                     state.Changing = On(Value(config, "UpdateChannelChanged"));
                     if (config == null || !SupportedProducts(state.Products))
                         state.Block = "This tool needs Microsoft 365 Apps for business or enterprise on Windows. Check your edition under File > Account.";
@@ -146,8 +154,8 @@ namespace OfficeChannels
                         state.Block = "This Office installation uses another or unrecognized channel. Check File > Account for its channel and update source.";
                     else if (state.Branch != "" && !Channel.IsTarget(state.Branch))
                         state.Block = "An existing policy selects a different update channel. Check with the person who manages Office updates.";
-                    else if (cloud != null && cloud.ValueCount > 0)
-                        state.Block = "This PC has Office Cloud Update settings. Its administrator manages channel changes.";
+                    else if (state.Cloud != null && (!state.Cloud.Supported || state.Branch != "" || HasAny(config, "UpdateUrl")))
+                        state.Block = "Cloud Update has an unfamiliar feed or a conflicting policy. Check Setup details and contact your Office administrator.";
                     else if (HasAny(policy, "updatepath", "updatetargetversion", "targetversion", "updatechannel") ||
                         On(Value(policy, "officemgmtcom")) || On(Value(config, "OfficeMgmtCOM")) ||
                         HasAny(config, "UpdatePath", "UpdateToVersion") ||
@@ -201,13 +209,16 @@ namespace OfficeChannels
             return false;
         }
 
-        internal static string Apply(string target, Func<OfficeState> read, Func<string, int> write, Func<bool> check)
+        internal static string Apply(string target, bool cloudRequest, Func<OfficeState> read, Func<string, int> write, Func<bool> check)
         {
             OfficeState before = read();
-            if (!before.CanSwitch(target)) return before.Block != "" ? before.Block : "Office settings changed. Review the channel shown before switching.";
-            if (write(target) != 0) return "Windows did not save the channel request. Check your local administrator permissions.";
+            if (!before.CanSwitch(target) || cloudRequest != (before.Cloud != null))
+                return before.Block != "" ? before.Block : "Office settings changed. Review the channel shown before switching.";
+            int result = write(target);
+            if (result != 0) return "Windows did not confirm the channel request. Check Setup details and your administrator permissions. Code " + result;
             OfficeState after = read();
-            if (after.Branch != target) return "Windows could not verify the requested channel. Check your Office update policies.";
+            if (cloudRequest != (after.Cloud != null) || (cloudRequest ? !after.Cloud.Supported || after.Cloud.Branch != target : after.Branch != target))
+                return "Windows could not verify the requested channel. Check your Office update policies.";
             if (after.Block != "") return "Channel request saved. " + after.Block;
             bool started;
             try { started = check(); } catch (Exception) { started = false; }

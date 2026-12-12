@@ -8,7 +8,7 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("Office Channel Switcher")]
 [assembly: AssemblyDescription("Choose the update channel for Microsoft 365 Apps on this PC")]
-[assembly: AssemblyVersion("1.0.0.0")]
+[assembly: AssemblyVersion("1.1.0.0")]
 
 namespace OfficeChannels
 {
@@ -21,7 +21,7 @@ namespace OfficeChannels
         internal readonly Button Current, Beta, Check, Details;
         readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer();
         bool busy;
-        string notice = "", lastAudience = "";
+        string notice = "", lastAudience = "", lastTarget = "";
 
         static Label Line(string text, float size, Color color, bool bold = false)
         {
@@ -68,10 +68,11 @@ namespace OfficeChannels
         }
         internal SwitcherWindow()
         {
+            SuspendLayout();
             Text = "Office Channel Switcher";
             Icon = System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath);
             Font = new Font("Segoe UI", 10); BackColor = Color.White;
-            AutoScaleMode = AutoScaleMode.Dpi; AutoScaleDimensions = new SizeF(96, 96);
+            AutoScaleDimensions = new SizeF(96, 96); AutoScaleMode = AutoScaleMode.Dpi;
             StartPosition = FormStartPosition.CenterScreen;
             ClientSize = new Size(780, 605); MinimumSize = new Size(520, 400);
             AutoScroll = true;
@@ -127,17 +128,27 @@ namespace OfficeChannels
                 Location = new Point(area.Left + Math.Max(0, (area.Width - Width) / 2), area.Top + Math.Max(0, (area.Height - Height) / 2));
                 ActiveControl = null; AutoScrollPosition = Point.Empty;
             };
-            Display(Office.Read()); timer.Start();
+            Display(Office.Read());
+            ResumeLayout(true);
+            timer.Start();
         }
         void ShowDetails(OfficeState s)
         {
-            string setting = s.Branch == "" ? "Office default" : Channel.Label(s.Branch);
+            string setting = s.Branch == "" ? "No local preference" : Channel.Label(s.Branch);
+            string cloud = s.Cloud == null ? "Inactive" :
+                "Channel: " + Channel.Label(s.Cloud.Branch) + "\r\nFeed: " + Channel.Label(s.Cloud.Feed);
             string info = "Installed Office products\r\n" + (s.Products == "" ? "Unrecognized installation" : s.Products.Replace(",", ", ")) +
                 "\r\n\r\nInstalled channel and build\r\n" + Channel.Label(s.Audience) + "   " + s.Build + "   " + s.Platform +
-                "\r\n\r\nLocal channel setting\r\n" + setting + "\r\n\r\nOffice update feed\r\n" + Channel.Label(s.Feed) +
+                "\r\n\r\nCloud Update\r\n" + cloud + "\r\n\r\nLocal channel setting\r\n" + setting +
+                "\r\n\r\nOffice update feed\r\n" + Channel.Label(s.Feed) +
                 "\r\n\r\n" + s.Guidance + "\r\n\r\nA channel change applies to all Office apps and users on this PC. Office may ask you to close apps to finish.";
             using (var dialog = new Form { Text = "Office setup details", Font = new Font("Segoe UI", 12), BackColor = Color.White,
                 StartPosition = FormStartPosition.CenterParent, Size = new Size(610, 565), MinimizeBox = false, ShowInTaskbar = false, Icon = Icon }) {
+                using (var g = CreateGraphics()) {
+                    float scale = g.DpiX / 96f;
+                    var area = Screen.FromControl(this).WorkingArea;
+                    dialog.Size = new Size(Math.Min(area.Width, (int)(610 * scale)), Math.Min(area.Height, (int)(620 * scale)));
+                }
                 var done = ActionButton("Close"); done.DialogResult = DialogResult.OK; done.Dock = DockStyle.Bottom;
                 var body = new TextBox { Text = info, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical,
                     BorderStyle = BorderStyle.None, Dock = DockStyle.Fill, BackColor = Color.White, ForeColor = Ink, TabStop = true };
@@ -159,34 +170,47 @@ namespace OfficeChannels
         }
         internal void Display(OfficeState state)
         {
-            if (lastAudience != state.Audience) notice = "";
+            if (lastAudience != state.Audience || (lastTarget != state.Target && !busy && !state.Pending)) notice = "";
             lastAudience = state.Audience;
+            lastTarget = state.Target;
             Reported.Text = Channel.Label(state.Audience);
             Build.Text = state.Build == "" ? "Office build unavailable" : "Build " + state.Build + "   |   " + state.Platform;
-            Requested.Text = state.Target == "" ? "Update target unavailable" : "Update target: " + Channel.Label(state.Target);
+            Requested.Text = state.Target == "" ? "Update target unavailable" :
+                (state.Cloud == null ? "Update target: " : "Cloud Update target: ") + Channel.Label(state.Target);
             StyleChoice(Current, state, Channel.Current, "Switch to Current", busy);
             StyleChoice(Beta, state, Channel.Beta, "Switch to Beta", busy);
             Check.Enabled = !busy && state.Block == "";
             Message.Text = state.Block != "" ? state.Block : (notice == "" ? state.Guidance : notice);
+        }
+        internal static string Confirmation(string target, bool cloudRequest)
+        {
+            string warning = target == Channel.Beta ? "Beta includes experimental features and is unsupported." :
+                "Returning to Current may remove Beta features and require a larger download.";
+            string method = cloudRequest ?
+                "Only continue if you administer Office updates for this PC. This experimental change updates the local Cloud Update channel and feed. " +
+                "It leaves automatic updates on. The next sync may undo the change.\n\nWindows may ask you to approve Office Channel Switcher." :
+                "Continue if you manage Office updates on this PC. Windows may ask you to approve Registry Console Tool to set the channel.";
+            return "Request " + Channel.Label(target) + " for all Office apps and users on this PC?\n\n" +
+                warning + " Save open work first.\n\n" + method;
         }
         async Task Switch(string target)
         {
             var state = Office.Read();
             Display(state);
             if (!state.CanSwitch(target)) return;
-            string warning = target == Channel.Beta ? "Beta includes experimental features and is unsupported." :
-                "Returning to Current may remove Beta features and require a larger download.";
-            string prompt = "Request " + Channel.Label(target) + " for all Office apps and users on this PC?\n\n" +
-                warning + " Save open work first.\n\n" +
-                "Continue if you manage Office updates on this PC. Windows may ask you to approve Registry Console Tool to set the channel.";
-            if (MessageBox.Show(this, prompt, "Switch Office channel", MessageBoxButtons.OKCancel,
+            bool cloudRequest = state.Cloud != null;
+            if (MessageBox.Show(this, Confirmation(target, cloudRequest), "Switch Office channel", MessageBoxButtons.OKCancel,
                 MessageBoxIcon.Information, MessageBoxDefaultButton.Button2) != DialogResult.OK) return;
             await RunAction(delegate {
                 using (var mutex = new Mutex(false, @"Global\OfficeChannelSwitcher.Apply")) {
                     bool entered;
                     try { entered = mutex.WaitOne(0); } catch (AbandonedMutexException) { entered = true; }
                     if (!entered) return "Another channel request is in progress. Check again after it finishes.";
-                    try { return Office.Apply(target, Office.Read, Office.WriteBranch, Office.CheckForUpdates); }
+                    try {
+                        Func<string, int> write = Office.WriteBranch;
+                        if (cloudRequest) write = CloudChannel.Request;
+                        return Office.Apply(target, cloudRequest, Office.Read, write, Office.CheckForUpdates);
+                    }
                     finally { mutex.ReleaseMutex(); }
                 }
             });
@@ -204,11 +228,14 @@ namespace OfficeChannels
 
     internal static class Program
     {
-        [STAThread] static void Main()
+        [STAThread] static int Main(string[] args)
         {
+            if (args.Length == 2 && args[0] == "--cloud-channel") return CloudChannel.ApplyElevated(args[1]);
+            if (args.Length != 0) return 1;
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             Application.Run(new SwitcherWindow());
+            return 0;
         }
     }
 }
